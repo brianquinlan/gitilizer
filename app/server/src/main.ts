@@ -103,6 +103,7 @@ export function loadConfig(e: Record<string, string | undefined> = env, argv: st
     // The stub signs anyone in as anyone, so it exists only on a developer's own computer.
     devSignIn: !deployed && (local || githubMode === "fixtures" || argv.includes("--dev-sign-in") || e.DEV_SIGN_IN === "1"),
     secure: deployed,
+    indexable: e.GITILIZER_ENV === "production",
     scheduler: e.SCHEDULER !== "off",
     webDir: existsSync(join(webDir, "index.html")) ? webDir : null,
   };

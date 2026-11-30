@@ -60,6 +60,8 @@ export type Config = {
   devSignIn: boolean;
   /** The deployed environments: HTTPS-only `__Host-` cookies, HSTS. Set by GITILIZER_ENV. */
   secure: boolean;
+  /** Search engines may index the public pages: production only. Everywhere else says noindex (PRD HOME-8). */
+  indexable: boolean;
   /** This process runs the scheduler and the scanner. SCHEDULER=off leaves them to another service (design: Hosting). */
   scheduler: boolean;
   /** The built web app (app/web/dist) to serve, or null to serve only the API. */

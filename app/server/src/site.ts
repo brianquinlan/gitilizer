@@ -13,6 +13,8 @@ export type SignInMethods = Record<Provider, "provider" | "dev" | null>;
 
 /** What the home page shows besides its fixed content (HOME-2, HOME-3, AUTH-10). */
 export type HomeOptions = {
+  /** This environment's address, such as https://gitilizer.com, for the canonical link (HOME-8). */
+  publicUrl: string;
   methods: SignInMethods;
   /** Where to go after signing in (NAV-10): a path on this site, "/" for none. */
   next: string;
@@ -79,7 +81,10 @@ const ISSUE_ICON = svg(18, `<circle cx="12" cy="12" r="9"/><circle cx="12" cy="1
 const PR_ICON = svg(18, `<circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M13 6h3a2 2 0 0 1 2 2v7"/><path d="M6 9v12"/>`);
 const GITHUB_ICON = svg(18, `<path d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.4 5.4 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65-.17.6-.22 1.23-.15 1.85v4"/><path d="M9 18c-4.51 2-5-2-7-2"/>`);
 
-function page(title: string, bodyClass: string, main: string): string {
+/** The public pages' addresses, for their canonical links and the sitemap (HOME-8). */
+export const PUBLIC_PATHS = ["/", "/docs/privacy"] as const;
+
+function page(title: string, bodyClass: string, main: string, canonical: string): string {
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -87,6 +92,7 @@ function page(title: string, bodyClass: string, main: string): string {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${escapeHtml(title)}</title>
 <meta name="description" content="${escapeHtml(DESCRIPTION)}">
+<link rel="canonical" href="${escapeHtml(canonical)}">
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <link rel="stylesheet" href="/fonts/fonts.css">
 <link rel="stylesheet" href="/site.css">
@@ -176,14 +182,29 @@ ${blocks(HOW_IT_WORKS)}
 ${blocks(WHAT_IT_USES)}
 <p class="more"><a href="/docs/privacy">Read the privacy policy →</a></p>
 </div></section>
-</main>`);
+</main>`, `${o.publicUrl}/`);
 }
 
 /** The privacy policy page (PRIV-6), from docs/privacy-policy.md, which is Gitilizer's own text. */
-export function privacyPage(markdown: string): string {
+export function privacyPage(markdown: string, publicUrl: string): string {
   const html = marked.parse(markdown, { async: false, gfm: true }) as string;
   return page("Privacy policy · Gitilizer", "site policy-page", `<main class="policy">
-${html}</main>`);
+${html}</main>`, `${publicUrl}/docs/privacy`);
+}
+
+/**
+ * `/robots.txt` (HOME-8). Crawlers stay out of `/api/`: the sign-in buttons link there, and each visit to
+ * `/api/auth/{provider}/start` would store a sign-in attempt. Only production names the sitemap. Development isn't
+ * blocked here, because a crawler must read a page to see its noindex header.
+ */
+export function robotsTxt(publicUrl: string, indexable: boolean): string {
+  return `User-agent: *\nDisallow: /api/\n${indexable ? `\nSitemap: ${publicUrl}/sitemap.xml\n` : ""}`;
+}
+
+/** `/sitemap.xml` (HOME-8): the two public pages. */
+export function sitemapXml(publicUrl: string): string {
+  const urls = PUBLIC_PATHS.map((p) => `<url><loc>${escapeHtml(publicUrl + p)}</loc></url>`).join("\n");
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls}\n</urlset>\n`;
 }
 
 /** How each provider signs in here: its sign-in app, the development sign-in in its place, or neither. */

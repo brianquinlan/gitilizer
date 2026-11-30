@@ -23,7 +23,7 @@ const DEPLOYED = {
 describe("startup checks for the deployed environments", () => {
   it("starts with everything set, with no sign-in stub and secure cookies", () => {
     const c = loadConfig(DEPLOYED, ["node", "main.ts"]);
-    expect(c).toMatchObject({ devSignIn: false, secure: true, publicUrl: "https://gitilizer.com", localMode: false, scheduler: true });
+    expect(c).toMatchObject({ devSignIn: false, secure: true, indexable: true, publicUrl: "https://gitilizer.com", localMode: false, scheduler: true });
     expect(c.oauth.google).toEqual({ clientId: "g-id", clientSecret: "g-secret" });
     expect(c.basic).toEqual({ key: "AIza-gitilizers-own", model: "gemini-decision-1" });
     expect(c.models).toEqual(["gemini-3.8-flash", "gemini-3.5-flash-lite"]); // RANK-13: basic ranking comes after these
@@ -51,6 +51,12 @@ describe("startup checks for the deployed environments", () => {
     // Development also needs its allowlist (PRD Q-80).
     expect(() => loadConfig({ ...DEPLOYED, GITILIZER_ENV: "development" }, ["node", "main.ts"])).toThrow(/SIGN_IN_ALLOWLIST/);
     expect(loadConfig({ ...DEPLOYED, GITILIZER_ENV: "development", SIGN_IN_ALLOWLIST: "github-id:1" }, ["node", "main.ts"]).allowlist?.size).toBe(1);
+  });
+
+  it("lets search engines index production only (HOME-8)", () => {
+    const dev = { ...DEPLOYED, GITILIZER_ENV: "development", PUBLIC_URL: "https://dev.gitilizer.com", SIGN_IN_ALLOWLIST: "github-id:1" };
+    expect(loadConfig(dev, ["node", "main.ts"]).indexable).toBe(false);
+    expect(loadConfig({}, ["node", "main.ts", "--local"]).indexable).toBe(false);
   });
 
   it("keeps the sign-in stub on a developer's computer only", () => {
@@ -321,9 +327,9 @@ describe("serving the web app", () => {
 
 // --- The home page and the privacy policy (PRD "Home page", PRIV-6; design: Public pages) ---
 
-/** Every address a page makes the browser load: stylesheets, scripts, images and icons. */
+/** Every address a page makes the browser load: stylesheets, scripts, images and icons (not the canonical link). */
 const loads = (html: string) =>
-  [...html.matchAll(/<(?:link|script|img)\b[^>]*?(?:href|src)="([^"]+)"/g)].map((m) => m[1]);
+  [...html.matchAll(/<(?:link|script|img)\b(?![^>]*rel="canonical")[^>]*?(?:href|src)="([^"]+)"/g)].map((m) => m[1]);
 
 describe("the home page and the privacy policy", () => {
   it("shows the home page at / to a visitor who isn't signed in, as finished HTML (HOME-1, HOME-2, HOME-4)", async () => {
@@ -422,7 +428,7 @@ describe("the home page and the privacy policy", () => {
 
   it("renders the real privacy policy, which names its operator and Google's Limited Use terms (PRIV-6)", async () => {
     const markdown = readFileSync(join(ROOT, "docs", "privacy-policy.md"), "utf8");
-    const html = privacyPage(markdown);
+    const html = privacyPage(markdown, "https://gitilizer.com");
     expect(html).toContain("Brian Quinlan");
     expect(html).toContain('<a href="mailto:brian@sweetapp.com">brian@sweetapp.com</a>');
     expect(html).toContain("Limited Use requirements");
@@ -526,6 +532,44 @@ describe("the home page and the privacy policy", () => {
     });
     expect(r.headers.location).toBe("/?next=%2Fsettings");
     expect(String(r.headers["set-cookie"])).toContain("gitilizer_signin_notice=not_allowed.google");
+    await app.close();
+  });
+
+  it("names each public page's own address as canonical, whatever the query (HOME-8)", async () => {
+    const { app } = await signInApp();
+    for (const url of ["/", "/?next=%2Fsettings", "/?dev=google"]) {
+      expect((await app.inject({ method: "GET", url })).body).toContain('<link rel="canonical" href="https://gitilizer.test/">');
+    }
+    expect((await app.inject({ method: "GET", url: "/docs/privacy" })).body)
+      .toContain('<link rel="canonical" href="https://gitilizer.test/docs/privacy">');
+    await app.close();
+  });
+
+  it("in production, lets the public pages be indexed and lists them in a sitemap (HOME-8)", async () => {
+    const { app } = await signInApp({ indexable: true, secure: true });
+    for (const url of ["/", "/docs/privacy"]) {
+      expect((await app.inject({ method: "GET", url })).headers["x-robots-tag"], url).toBeUndefined();
+    }
+    const robots = await app.inject({ method: "GET", url: "/robots.txt" });
+    expect(robots.statusCode).toBe(200);
+    expect(robots.headers["content-type"]).toBe("text/plain; charset=utf-8");
+    expect(robots.body).toBe("User-agent: *\nDisallow: /api/\n\nSitemap: https://gitilizer.test/sitemap.xml\n");
+    const sitemap = await app.inject({ method: "GET", url: "/sitemap.xml" });
+    expect(sitemap.statusCode).toBe(200);
+    expect(sitemap.headers["content-type"]).toBe("application/xml; charset=utf-8");
+    expect([...sitemap.body.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1]))
+      .toEqual(["https://gitilizer.test/", "https://gitilizer.test/docs/privacy"]);
+    await app.close();
+  });
+
+  it("everywhere else, says noindex on every response and has no sitemap (HOME-8)", async () => {
+    const { app } = await signInApp({ webDir: webDir() });
+    for (const url of ["/", "/docs/privacy", "/settings", "/api/health", "/robots.txt", "/favicon.svg"]) {
+      expect((await app.inject({ method: "GET", url })).headers["x-robots-tag"], url).toBe("noindex");
+    }
+    // Not blocked, so a crawler can read the noindex header; only the API is off limits.
+    expect((await app.inject({ method: "GET", url: "/robots.txt" })).body).toBe("User-agent: *\nDisallow: /api/\n");
+    expect((await app.inject({ method: "GET", url: "/sitemap.xml" })).statusCode).toBe(404);
     await app.close();
   });
 

@@ -24,7 +24,7 @@ import { currentVersion, listRows, publish } from "./list.ts";
 import { clear, clearForCredential, markSeen, raise, shownNotifications } from "./notify.ts";
 import { localUserId } from "./local.ts";
 import { homeWithNext, registerSignIn, safeNext, type SignInFailure } from "./auth.ts";
-import { homePage, privacyPage, signInMethods, type Provider } from "./site.ts";
+import { homePage, privacyPage, robotsTxt, signInMethods, sitemapXml, type Provider } from "./site.ts";
 import { accountAllowed, completeSignIn } from "./signin.ts";
 import type { Scheduler } from "./scheduler.ts";
 
@@ -99,6 +99,8 @@ export function buildApp(ctx: Ctx, scheduler: Scheduler, fixtures: FixtureStore 
       reply.header("strict-transport-security", "max-age=31536000; includeSubDomains");
       reply.header("content-security-policy", CSP);
     }
+    // Only production's pages may be found in search: development would show up as a copy of the home page (HOME-8).
+    if (!ctx.config.indexable) reply.header("x-robots-tag", "noindex");
     if (req.url.startsWith("/api/")) reply.header("cache-control", "no-store");
     // `/` and the app's pages depend on the session cookie: the home page or the app, the web app or a redirect to
     // the home page (HOME-1, NAV-10). So no cache may share them between visitors (design: Public pages). Set here,
@@ -709,7 +711,7 @@ export function buildApp(ctx: Ctx, scheduler: Scheduler, fixtures: FixtureStore 
   // Finished HTML: Google's checker reads them without JavaScript (HOME-4).
   const methods = signInMethods(
     { google: Boolean(ctx.config.oauth.google), github: Boolean(ctx.config.oauth.github) }, ctx.config.devSignIn);
-  const privacyHtml = privacyPage(ctx.config.privacyPolicy);
+  const privacyHtml = privacyPage(ctx.config.privacyPolicy, ctx.config.publicUrl);
   /** Whether the request has a session whose account may sign in (NFR-12). Local mode signs everyone in. */
   const signedIn = async (req: FastifyRequest) => {
     if (ctx.config.localMode) return true;
@@ -722,6 +724,16 @@ export function buildApp(ctx: Ctx, scheduler: Scheduler, fixtures: FixtureStore 
   // The user guide lives on GitHub (FOOT-3).
   const USER_GUIDE = "https://github.com/brianquinlan/gitilizer/blob/main/docs/user-guide.md";
   app.get("/docs", async (_req, reply) => reply.redirect(USER_GUIDE, 302));
+
+  // For search engines (HOME-8): which addresses to stay out of, and, in production, the public pages.
+  const robots = robotsTxt(ctx.config.publicUrl, ctx.config.indexable);
+  const sitemap = sitemapXml(ctx.config.publicUrl);
+  app.get("/robots.txt", async (_req, reply) =>
+    reply.header("cache-control", "public, max-age=3600").type("text/plain; charset=utf-8").send(robots));
+  app.get("/sitemap.xml", async (_req, reply) =>
+    ctx.config.indexable
+      ? reply.header("cache-control", "public, max-age=3600").type("application/xml; charset=utf-8").send(sitemap)
+      : reply.code(404).send({ error: "not found" }));
 
   // --- The web app (design: Hosting) -----------------------------------------
   // The built app is served from the same origin as the API. Vite's hashed files never change, so browsers
@@ -760,7 +772,7 @@ export function buildApp(ctx: Ctx, scheduler: Scheduler, fixtures: FixtureStore 
       };
     }
     const dev = q.dev === "google" || q.dev === "github" ? q.dev : null;
-    return reply.type("text/html; charset=utf-8").send(homePage({ methods, next, failure, dev }));
+    return reply.type("text/html; charset=utf-8").send(homePage({ publicUrl: ctx.config.publicUrl, methods, next, failure, dev }));
   });
 
   // There is no sign-in page (AUTH-4): its old address goes to the home page.
